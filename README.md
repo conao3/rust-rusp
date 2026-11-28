@@ -1,4 +1,8 @@
-# rusp
+<p align="center"><img src="docs/assets/banner.png" alt="rusp: A small Lisp interpreter written in Rust" width="880"></p>
+<p align="center"><strong>A small Lisp interpreter written in Rust</strong></p>
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/rust-rusp" alt="License"></a> <a href="https://github.com/conao3/rust-rusp/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-rusp?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#built-in-functions">Built-in Functions</a> | <a href="#license">License</a></p>
+<h1>rusp</h1>
 
 A Lisp interpreter written in Rust.
 
