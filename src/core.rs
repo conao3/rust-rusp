@@ -57,11 +57,6 @@ pub fn default_env<'a>() -> types::RuspEnv<'a> {
     // ("throw?", builtin::throwp_func)
 }
 
-fn read(x: &str) -> anyhow::Result<types::RuspExp> {
-    let mut reader = reader::Reader::new(x);
-    reader.read()
-}
-
 pub fn eval_lambda(
     func: &types::RuspExp,
     args: &types::RuspExp,
@@ -94,7 +89,7 @@ pub fn eval_lambda(
                 ..Default::default()
             };
 
-            for elm in util::safe_zip_eq(symbols, args.into_iter()) {
+            for elm in util::safe_zip_eq(symbols, args) {
                 let (sym, val_) = elm?;
                 let val = val_?;
                 new_env
@@ -148,13 +143,10 @@ pub fn eval(x: &types::RuspExp, env: &mut types::RuspEnv) -> anyhow::Result<type
     }
 }
 
-fn print(x: types::RuspExp) -> anyhow::Result<String> {
-    Ok(x.to_string())
-}
-
-pub fn rep(mut x: &str, env: &mut types::RuspEnv) -> anyhow::Result<String> {
-    x = x.trim_start(); // simple skip whitespace
-    anyhow::ensure!(!x.is_empty(), types::RuspErr::ReplEmptyError);
-
-    print(eval(&read(x)?, env)?)
+/// Read, evaluate and print the first form in the input.
+pub fn rep(x: &str, env: &mut types::RuspEnv) -> anyhow::Result<String> {
+    let form = reader::Reader::new(x)
+        .read_next()?
+        .ok_or(types::RuspErr::ReplEmptyError)?;
+    Ok(eval(&form, env)?.to_string())
 }

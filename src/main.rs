@@ -1,6 +1,8 @@
+use std::io::{self, Write};
+
 use anyhow::Context;
-use rusp::core;
 use rusp::types;
+use rusp::{core, reader::Reader};
 
 fn repl() -> anyhow::Result<()> {
     let mut rl = rustyline::DefaultEditor::new()?;
@@ -24,8 +26,8 @@ fn repl() -> anyhow::Result<()> {
                     Ok(res) => println!("{}", res),
                     Err(e) => {
                         if let Some(types::RuspErr::ReplEmptyError) = e.downcast_ref() {
-                            break;
-                        };
+                            continue;
+                        }
                         eprintln!("{:#?}", e);
                     }
                 }
@@ -46,10 +48,28 @@ fn repl() -> anyhow::Result<()> {
     }
     rl.save_history(history_file_path).with_context(|| {
         format!(
-            "Failed save history file: {}",
-            history_file_path.to_str().unwrap()
+            "Failed to save history file: {}",
+            history_file_path.display()
         )
     })?;
+    Ok(())
+}
+
+fn eval_sources(sources: &[String], mut output: impl Write) -> anyhow::Result<()> {
+    let mut env = core::default_env();
+    for (index, source) in sources.iter().enumerate() {
+        let mut reader = Reader::new(source);
+        let mut form_number = 1;
+        loop {
+            let label = || format!("--eval argument {}, form {form_number}", index + 1);
+            let Some(form) = reader.read_next().with_context(label)? else {
+                break;
+            };
+            let value = core::eval(&form, &mut env).with_context(label)?;
+            writeln!(output, "{value}")?;
+            form_number += 1;
+        }
+    }
     Ok(())
 }
 
@@ -65,17 +85,29 @@ fn main() -> anyhow::Result<()> {
     let mut opts = getopts::Options::new();
     opts.optflag("h", "help", "print this help menu");
     opts.optflag("v", "verbose", "print extra information");
-    let matches = match opts.parse(&args[1..]) {
-        Ok(m) => m,
-        Err(f) => {
-            panic!("{}", f.to_string())
-        }
-    };
+    opts.optmulti(
+        "e",
+        "eval",
+        "evaluate forms without starting the REPL",
+        "FORM",
+    );
+    let matches = opts.parse(&args[1..])?;
 
     if matches.opt_present("h") {
         print_usage(&program, opts);
         return Ok(());
     }
 
-    repl()
+    anyhow::ensure!(
+        matches.free.is_empty(),
+        "Unexpected positional argument: {} (use --eval for Lisp input)",
+        matches.free.first().map_or("", String::as_str)
+    );
+
+    let sources = matches.opt_strs("e");
+    if sources.is_empty() {
+        repl()
+    } else {
+        eval_sources(&sources, io::stdout().lock())
+    }
 }

@@ -8,13 +8,15 @@ A Lisp interpreter written in Rust.
 
 ## Overview
 
-rusp is a minimal Lisp implementation featuring an interactive REPL with command history, lexically scoped environments, and support for both integers and floating-point arithmetic.
+rusp is a minimal Lisp implementation featuring an interactive REPL with command history, nested environments, and support for both integers and floating-point arithmetic.
 
 ## Features
 
 - Interactive REPL with persistent history
+- Non-interactive evaluation with `--eval`
+- Semicolon line comments
 - First-class functions and lambda expressions
-- Lexical scoping with nested environments
+- Nested environments for lambda calls
 - Integer and floating-point number support
 - Strings, symbols, and keywords
 - Cons cells and proper list handling
@@ -35,6 +37,9 @@ Start the REPL:
 cargo run
 ```
 
+Press Ctrl-D or Ctrl-C to leave the REPL. Blank lines and comment-only lines
+do not close it.
+
 ### Examples
 
 ```lisp
@@ -44,7 +49,7 @@ rusp> (+ 1 2 3)
 rusp> (setq x 10)
 10
 
-rusp> (* x 2)
+rusp> (* x 2) ; multiply the saved value
 20
 
 rusp> ((lambda (n) (* n n)) 5)
@@ -54,12 +59,29 @@ rusp> (if (< 1 2) "yes" "no")
 "yes"
 ```
 
+### Non-interactive evaluation
+
+Use `-e` or `--eval` to run one or more forms without opening the REPL or
+reading or writing its history. You can repeat the option; forms are evaluated
+in one shared environment, and each result is printed on its own line.
+
+```bash
+cargo run -- --eval '(setq x 10) (* x 2)' -e '(+ x .5)'
+# 10
+# 20
+# 10.5
+```
+
+A semicolon starts a comment that runs to the end of the line, except inside
+a string. On a read or evaluation error, batch mode stops and exits nonzero;
+results already printed are kept.
+
 ## Built-in Functions
 
 | Function | Description |
 |----------|-------------|
 | `+`, `-`, `*`, `/` | Arithmetic operations |
-| `=`, `/=`, `<`, `<=`, `>`, `>=` | Numeric comparisons |
+| `=`, `!=`, `<`, `<=`, `>`, `>=` | Numeric comparisons |
 | `if` | Conditional expression |
 | `set`, `setq` | Variable assignment |
 | `quote` | Return expression unevaluated |

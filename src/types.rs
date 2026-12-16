@@ -352,22 +352,23 @@ macro_rules! extract_args {
 
 pub(crate) use extract_args;
 
-pub struct ListIter<'a>(&'a RuspExp);
+pub struct ListIter<'a>(Option<&'a RuspExp>);
 
 impl<'a> Iterator for ListIter<'a> {
     type Item = anyhow::Result<&'a Box<RuspExp>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let RuspExp::Cons { car, cdr } = self.0 {
-            self.0 = cdr;
+        let cell = self.0.take()?;
+        if let RuspExp::Cons { car, cdr } = cell {
+            self.0 = Some(cdr);
             return Some(Ok(car));
         }
 
-        if !self.0.nilp() {
+        if !cell.nilp() {
             // dotlist is not allowed
             return Some(Err(anyhow::anyhow!(RuspErr::WrongTypeArgument {
                 expected: "nil".into(),
-                actual: self.0.to_string().into()
+                actual: cell.to_string().into()
             })));
         }
 
@@ -380,6 +381,6 @@ impl<'a> IntoIterator for &'a RuspExp {
     type IntoIter = ListIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        ListIter(self)
+        ListIter(Some(self))
     }
 }

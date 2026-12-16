@@ -1,24 +1,43 @@
+use anyhow::Context;
+
 use crate::types;
 
 static INT_PATTERN: once_cell::sync::Lazy<regex::Regex> =
-    once_cell::sync::Lazy::new(|| regex::Regex::new(r"^([+-]?[0-9]+)(?:[ ();]|$)").unwrap());
-static FLOAT_PATTERN: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
-    regex::Regex::new(r"^([+-]?[0-9]*\.[0-9]+)(?:[ ();]|$)").unwrap()
-});
-static SYMBOL_PATTERN: once_cell::sync::Lazy<regex::Regex> =
-    once_cell::sync::Lazy::new(|| regex::Regex::new(r"^[^ ();]+").unwrap());
+    once_cell::sync::Lazy::new(|| regex::Regex::new(r"^[+-]?[0-9]+$").unwrap());
+static FLOAT_PATTERN: once_cell::sync::Lazy<regex::Regex> =
+    once_cell::sync::Lazy::new(|| regex::Regex::new(r"^[+-]?[0-9]*\.[0-9]+$").unwrap());
 
 pub struct Reader<'a> {
     input: &'a str,
 }
 
-impl Reader<'_> {
-    pub fn new(input: &str) -> Reader {
-        Reader { input }
+impl<'a> Reader<'a> {
+    pub fn new(input: &'a str) -> Self {
+        Self { input }
     }
 
-    fn skip_whitespace(&mut self) {
-        self.input = self.input.trim_start();
+    fn skip_layout(&mut self) {
+        loop {
+            self.input = self.input.trim_start();
+            if !self.input.starts_with(';') {
+                return;
+            }
+            self.input = self.input.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+    }
+
+    fn token(&self) -> &'a str {
+        let end = self
+            .input
+            .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ';'))
+            .unwrap_or(self.input.len());
+        &self.input[..end]
+    }
+
+    fn take_token(&mut self) -> &'a str {
+        let token = self.token();
+        self.input = &self.input[token.len()..];
+        token
     }
 
     fn read_string(&mut self) -> anyhow::Result<types::RuspExp> {
@@ -53,78 +72,73 @@ impl Reader<'_> {
     }
 
     fn read_atom(&mut self) -> anyhow::Result<types::RuspExp> {
-        self.skip_whitespace();
-
-        if let Some(m) = FLOAT_PATTERN.captures(self.input) {
-            let s = m.get(1).unwrap().as_str();
-            let f = s.parse::<f64>().unwrap();
-            self.input = &self.input[s.len()..];
-
-            return Ok(types::RuspExp::Atom(types::RuspAtom::Float(f)));
-        }
-
-        if let Some(m) = INT_PATTERN.captures(self.input) {
-            let s = m.get(1).unwrap().as_str();
-            let i = s.parse::<i64>().unwrap();
-            self.input = &self.input[s.len()..];
-
-            return Ok(types::RuspExp::Atom(types::RuspAtom::Int(i)));
-        }
-
-        if let Some(m) = SYMBOL_PATTERN.captures(self.input) {
-            let s = m.get(0).unwrap().as_str();
-            self.input = &self.input[s.len()..];
-            return Ok(types::RuspExp::Atom(types::RuspAtom::Symbol(s.to_string())));
-        }
-
-        unreachable!()
+        let token = self.take_token();
+        let atom = if FLOAT_PATTERN.is_match(token) {
+            types::RuspAtom::Float(token.parse().context("Invalid floating-point literal")?)
+        } else if INT_PATTERN.is_match(token) {
+            types::RuspAtom::Int(
+                token
+                    .parse()
+                    .context("Integer literal is outside the i64 range")?,
+            )
+        } else {
+            types::RuspAtom::Symbol(token.to_owned())
+        };
+        Ok(types::RuspExp::Atom(atom))
     }
 
     fn read_cons(&mut self) -> anyhow::Result<types::RuspExp> {
-        self.skip_whitespace();
-
-        anyhow::ensure!(!self.input.is_empty(), types::RuspErr::ReaderEofError);
-
-        if self.input.starts_with(')') {
-            self.input = &self.input[1..]; // skip ')'
-            return Ok(types::nil!());
-        }
-
-        let car = self.read()?;
-
-        self.skip_whitespace();
-        if self.input.starts_with('.') {
-            self.input = &self.input[1..]; // skip '.'
-
-            self.skip_whitespace();
+        let mut items = Vec::new();
+        let tail = loop {
+            self.skip_layout();
+            anyhow::ensure!(!self.input.is_empty(), types::RuspErr::ReaderEofError);
 
             if self.input.starts_with(')') {
-                self.input = &self.input[1..]; // skip ')'
-                anyhow::bail!(types::RuspErr::ReaderEofError);
+                self.input = &self.input[1..];
+                break types::nil!();
             }
+            if self.input.starts_with('.') && self.token() == "." {
+                anyhow::ensure!(!items.is_empty(), types::RuspErr::ReaderError);
+                self.input = &self.input[1..];
+                self.skip_layout();
+                anyhow::ensure!(self.token() != ".", types::RuspErr::ReaderError);
+                let tail = self.read()?;
+                self.skip_layout();
+                anyhow::ensure!(!self.input.is_empty(), types::RuspErr::ReaderEofError);
+                anyhow::ensure!(self.input.starts_with(')'), types::RuspErr::ReaderError);
+                self.input = &self.input[1..];
+                break tail;
+            }
+            items.push(self.read()?);
+        };
 
-            let cdr = self.read()?;
-
-            self.skip_whitespace();
-            anyhow::ensure!(self.input.starts_with(')'), types::RuspErr::ReaderEofError);
-
-            self.input = &self.input[1..]; // skip ')'
-
-            return Ok(types::RuspExp::Cons {
+        Ok(items
+            .into_iter()
+            .rev()
+            .fold(tail, |cdr, car| types::RuspExp::Cons {
                 car: Box::new(car),
                 cdr: Box::new(cdr),
-            });
-        }
-
-        let cdr = self.read_cons()?;
-        Ok(types::RuspExp::Cons {
-            car: Box::new(car),
-            cdr: Box::new(cdr),
-        })
+            }))
     }
 
+    /// Read the next form, or return [None] at a clean end of input.
+    ///
+    /// An unfinished form still returns an error.
+    pub fn read_next(&mut self) -> anyhow::Result<Option<types::RuspExp>> {
+        self.skip_layout();
+        if self.input.is_empty() {
+            return Ok(None);
+        }
+        self.read_form().map(Some)
+    }
+
+    /// Read one form, returning a reader EOF error if no form is present.
     pub fn read(&mut self) -> anyhow::Result<types::RuspExp> {
-        self.skip_whitespace();
+        self.read_next()?
+            .ok_or_else(|| types::RuspErr::ReaderEofError.into())
+    }
+
+    fn read_form(&mut self) -> anyhow::Result<types::RuspExp> {
         let c = self
             .input
             .chars()
@@ -145,18 +159,9 @@ impl Reader<'_> {
                 })
             }
             ':' => {
-                self.input = &self.input[1..]; // skip ':'
-
-                if let Some(m) = SYMBOL_PATTERN.captures(self.input) {
-                    let s = m.get(0).unwrap().as_str();
-                    self.input = &self.input[s.len()..];
-                    return Ok(types::RuspExp::Atom(types::RuspAtom::Keyword(
-                        s.to_string(),
-                    )));
-                }
-
+                self.input = &self.input[1..];
                 Ok(types::RuspExp::Atom(types::RuspAtom::Keyword(
-                    "".to_string(),
+                    self.take_token().to_owned(),
                 )))
             }
             '\"' => self.read_string(),

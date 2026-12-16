@@ -21,9 +21,11 @@ macro_rules! defun {
 }
 
 macro_rules! basic_op {
-    ($arg: ident, $env: ident, $fn: expr, $init: expr, $first_init_p: expr) => {{
-        let arg_lst = $arg.into_iter().collect::<Result<Vec<_>, _>>()?;
+    ($arg: ident, $env: ident, $int_op: expr, $float_op: expr, $init: expr, $first_init_p: expr) => {{
+        use types::RuspAtom::{Float, Int};
+        use types::RuspExp::Atom;
 
+        let arg_lst = $arg.into_iter().collect::<Result<Vec<_>, _>>()?;
         let lst = arg_lst
             .iter()
             .map(|x| core::eval(x, $env))
@@ -44,42 +46,37 @@ macro_rules! basic_op {
             }
         );
 
-        if lst.len() == 0 {
-            return Ok(types::RuspExp::Atom(types::RuspAtom::Int($init)));
+        if lst.is_empty() {
+            return Ok(Atom(Int($init)));
         }
 
-        let floatp = lst.iter().any(|x| x.floatp());
-        let mut init: f64 = $init as f64;
+        let floatp = lst.iter().any(types::RuspExp::floatp);
         let mut iter = lst.into_iter();
-
-        if $first_init_p {
-            match iter.next().unwrap() {
-                types::RuspExp::Atom(types::RuspAtom::Int(x)) => init = x as f64,
-                types::RuspExp::Atom(types::RuspAtom::Float(x)) => init = x,
-                _ => unreachable!(),
-            };
-        }
-
         if floatp {
-            let mut acc: f64 = init as f64;
-            for x in iter {
-                match x {
-                    types::RuspExp::Atom(types::RuspAtom::Int(i)) => acc = $fn(acc, i as f64),
-                    types::RuspExp::Atom(types::RuspAtom::Float(f)) => acc = $fn(acc, f),
-                    _ => unreachable!(),
-                }
-            }
-            return Ok(types::RuspExp::Atom(types::RuspAtom::Float(acc)));
+            let to_float = |x| match x {
+                Atom(Int(i)) => i as f64,
+                Atom(Float(f)) => f,
+                _ => unreachable!("operand types checked above"),
+            };
+            let init = if $first_init_p {
+                to_float(iter.next().unwrap())
+            } else {
+                $init as f64
+            };
+            return Ok(Atom(Float(iter.map(to_float).fold(init, $float_op))));
         }
 
-        let mut acc: i64 = init as i64;
-        for x in iter {
-            match x {
-                types::RuspExp::Atom(types::RuspAtom::Int(i)) => acc = $fn(acc, i),
-                _ => unreachable!(),
-            }
-        }
-        Ok(types::RuspExp::Atom(types::RuspAtom::Int(acc)))
+        let to_int = |x| match x {
+            Atom(Int(i)) => i,
+            _ => unreachable!("operand types checked above"),
+        };
+        let init: i64 = if $first_init_p {
+            to_int(iter.next().unwrap())
+        } else {
+            $init
+        };
+        let value = iter.map(to_int).try_fold(init, $int_op)?;
+        Ok(Atom(Int(value)))
     }};
 }
 
@@ -169,20 +166,55 @@ macro_rules! basic_pred {
     }};
 }
 
+fn checked_integer(value: Option<i64>) -> anyhow::Result<i64> {
+    value.ok_or_else(|| anyhow::anyhow!("Integer arithmetic overflow"))
+}
+
 defun!(arith_plus, arg, env, _, {
-    basic_op!(arg, env, |acc, x| acc + x, 0, false)
+    basic_op!(
+        arg,
+        env,
+        |acc: i64, x| checked_integer(acc.checked_add(x)),
+        |acc, x| acc + x,
+        0,
+        false
+    )
 });
 
 defun!(arith_minus, arg, env, _, {
-    basic_op!(arg, env, |acc, x| acc - x, 0, true)
+    basic_op!(
+        arg,
+        env,
+        |acc: i64, x| checked_integer(acc.checked_sub(x)),
+        |acc, x| acc - x,
+        0,
+        true
+    )
 });
 
 defun!(arith_multiply, arg, env, _, {
-    basic_op!(arg, env, |acc, x| acc * x, 1, false)
+    basic_op!(
+        arg,
+        env,
+        |acc: i64, x| checked_integer(acc.checked_mul(x)),
+        |acc, x| acc * x,
+        1,
+        false
+    )
 });
 
 defun!(arith_divide, arg, env, _, {
-    basic_op!(arg, env, |acc, x| acc / x, 1, true)
+    basic_op!(
+        arg,
+        env,
+        |acc: i64, x| {
+            anyhow::ensure!(x != 0, "Integer division by zero");
+            checked_integer(acc.checked_div(x))
+        },
+        |acc, x| acc / x,
+        1,
+        true
+    )
 });
 
 defun!(arith_eq, arg, env, _, {
